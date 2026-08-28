@@ -13,7 +13,12 @@ M.check = function()
     health.warn(string.format("Neovim %d.%d.%d; plugin targets >= 10.0", version.major, version.minor, version.patch))
   end
 
-  local ok = pcall(vim.treesitter.language.require_language, "cpp")
+  local ok
+  if vim.treesitter.language.add then
+    ok = pcall(vim.treesitter.language.add, "cpp")
+  else
+    ok = pcall(vim.treesitter.language.require_language, "cpp")
+  end
   if ok then
     health.ok("tree-sitter cpp parser available (required for :BoilerplateImpl)")
   else

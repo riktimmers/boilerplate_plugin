@@ -2,6 +2,20 @@ local config = require("boilerplate_plugin.config")
 
 local M = {}
 
+local function node_text(node, buf)
+  if node.text then
+    return node:text(buf)
+  end
+  return vim.treesitter.get_node_text(node, buf)
+end
+
+local function ensure_cpp_parser()
+  if vim.treesitter.language.add then
+    return pcall(vim.treesitter.language.add, "cpp")
+  end
+  return pcall(vim.treesitter.language.require_language, "cpp")
+end
+
 local function relative_path(from_dir, to_file)
   from_dir = vim.fn.fnamemodify(from_dir, ":p"):gsub("/$", "")
   to_file = vim.fn.fnamemodify(to_file, ":p")
@@ -67,7 +81,7 @@ local function find_class(node, buf)
       for i = 0, p:named_child_count() - 1 do
         local c = p:named_child(i)
         if c:type() == "type_identifier" then
-          return vim.treesitter.get_node_text(c, buf)
+          return node_text(c, buf)
         end
       end
     end
@@ -89,7 +103,7 @@ local function is_func_decl(node, buf)
   if not has_fd or has_body then
     return false
   end
-  local txt = vim.treesitter.get_node_text(node, buf):gsub(";%s*$", "")
+  local txt = node_text(node, buf):gsub(";%s*$", "")
   if txt:match("=%s*0%s*$") or txt:match("=%s*default%s*$") or txt:match("=%s*delete%s*$") then
     return false
   end
@@ -132,7 +146,7 @@ local function signature_for(decl, buf)
     local eq
     for i = 0, n:child_count() - 1 do
       local c = n:child(i)
-      if not c:named() and vim.treesitter.get_node_text(c, buf) == "=" then
+      if not c:named() and node_text(c, buf) == "=" then
         eq = c
         break
       end
@@ -257,7 +271,7 @@ end
 function M.implement(bufnr, line1, line2)
   bufnr = bufnr or 0
 
-  if not pcall(vim.treesitter.language.require_language, "cpp") then
+  if not ensure_cpp_parser() then
     vim.notify(
       "boilerplate_plugin: C++ tree-sitter parser missing. Install it (e.g. :TSInstall cpp) and retry.",
       vim.log.levels.ERROR
