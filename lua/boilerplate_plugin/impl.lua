@@ -182,6 +182,8 @@ local function signature_for(decl, buf)
   return text
 end
 
+local update_cmake
+
 local function write_target(target, header_path, stubs)
   target = vim.fn.fnamemodify(target, ":p")
   vim.fn.mkdir(vim.fn.fnamemodify(target, ":h"), "p")
@@ -265,7 +267,192 @@ local function write_target(target, header_path, stubs)
   if opts().impl_open_target then
     vim.cmd("edit " .. vim.fn.fnameescape(target))
   end
+
+  if #added > 0 then
+    local stem = vim.fn.fnamemodify(header_path, ":t:r")
+    update_cmake(target, opts().cmake_var_prefix .. stem)
+  end
+
   return #added
+end
+
+local function find_cmake(start_path)
+  local dir = vim.fn.fnamemodify(start_path, ":p:h")
+  while dir and dir ~= "" and dir ~= "/" do
+    local candidate = dir .. "/" .. opts().cmake_lists_name
+    if vim.fn.filereadable(candidate) == 1 then
+      return candidate
+    end
+    dir = vim.fn.fnamemodify(dir, ":h")
+  end
+  return nil
+end
+
+local function esc_pattern(s)
+  return s:gsub("([^%w_])", "%%%1")
+end
+
+local function is_set_line(line, var)
+  local rest = line:match("^%s*set%s*%(%s*" .. esc_pattern(var) .. "(.*)$")
+  if rest == nil then
+    return false
+  end
+  return not rest:match("^[%w_]")
+end
+
+local function add_to_named_set(lines, setvar, entry)
+  local si = nil
+  for i, l in ipairs(lines) do
+    if is_set_line(l, setvar) then
+      si = i
+      break
+    end
+  end
+  if not si then
+    return false
+  end
+  local ei = si
+  while ei <= #lines do
+    if lines[ei]:find(")", 1, true) then
+      break
+    end
+    ei = ei + 1
+  end
+  for j = si, ei do
+    if lines[j]:find(entry, 1, true) then
+      return false
+    end
+  end
+  if ei == si then
+    lines[si] = lines[si]:gsub("%s*%)%s*$", " " .. entry .. ")")
+  else
+    local indent = "    "
+    for j = si + 1, ei - 1 do
+      local m = lines[j]:match("^(%s*)%S")
+      if m then
+        indent = m
+        break
+      end
+    end
+    table.insert(lines, ei, indent .. entry)
+  end
+  return true
+end
+
+function update_cmake(target, var)
+  if not opts().cmake_update then
+    return
+  end
+
+  local cmake = find_cmake(target)
+  if not cmake then
+    vim.notify(
+      "boilerplate_plugin: no " .. opts().cmake_lists_name .. " found; skipping CMake update",
+      vim.log.levels.WARN
+    )
+    return
+  end
+
+  local cmake_dir = vim.fn.fnamemodify(cmake, ":p:h")
+  local rel = relative_path(cmake_dir, target)
+
+  local loaded = vim.fn.bufnr(cmake)
+  loaded = loaded ~= -1 and loaded or nil
+
+  local lines
+  if loaded then
+    lines = vim.api.nvim_buf_get_lines(loaded, 0, -1, false)
+  elseif vim.fn.filereadable(cmake) == 1 then
+    lines = vim.fn.readfile(cmake)
+  else
+    return
+  end
+
+  local code_var = opts().cmake_code_var
+  local code_i = nil
+  for i, l in ipairs(lines) do
+    if is_set_line(l, code_var) then
+      code_i = i
+      break
+    end
+  end
+
+  local start_i = nil
+  for i, l in ipairs(lines) do
+    if is_set_line(l, var) then
+      start_i = i
+      break
+    end
+  end
+
+  local changed = false
+
+  if not start_i then
+    local insert_at = #lines + 1
+    if code_i then
+      insert_at = code_i
+    else
+      for i, l in ipairs(lines) do
+        if l:match("^%s*add_executable%s*%(") or l:match("^%s*add_library%s*%(") then
+          insert_at = i
+          break
+        end
+      end
+    end
+    table.insert(lines, insert_at, "set(" .. var .. " " .. rel .. ")")
+    changed = true
+  else
+    local end_i = start_i
+    while end_i <= #lines do
+      if lines[end_i]:find(")", 1, true) then
+        break
+      end
+      end_i = end_i + 1
+    end
+
+    local exists = false
+    for j = start_i, end_i do
+      if lines[j]:find(rel, 1, true) then
+        exists = true
+        break
+      end
+    end
+    if not exists then
+      if end_i == start_i then
+        lines[start_i] = lines[start_i]:gsub("%s*%)%s*$", " " .. rel .. ")")
+      else
+        local indent = "    "
+        for j = start_i + 1, end_i - 1 do
+          local m = lines[j]:match("^(%s*)%S")
+          if m then
+            indent = m
+            break
+          end
+        end
+        table.insert(lines, end_i, indent .. rel)
+      end
+      changed = true
+    end
+  end
+
+  if add_to_named_set(lines, code_var, opts().cmake_code_wrap:format(var)) then
+    changed = true
+  end
+
+  if not changed then
+    return
+  end
+
+  if loaded then
+    vim.api.nvim_buf_set_lines(loaded, 0, -1, false, lines)
+    vim.api.nvim_buf_call(loaded, function()
+      vim.cmd("write")
+    end)
+    vim.cmd("checktime " .. vim.fn.fnameescape(cmake))
+  else
+    vim.fn.writefile(lines, cmake)
+  end
+  vim.notify("boilerplate_plugin: updated CMake: " .. var .. " -> " .. cmake, vim.log.levels.INFO)
 end
 
 function M.implement(bufnr, line1, line2)

@@ -9,6 +9,11 @@ M.defaults = {
   impl_open_target = false,
   impl_src_dir = "src",
   impl_keymap = "<leader>gi",
+  cmake_update = true,
+  cmake_var_prefix = "source_",
+  cmake_code_var = "source_code",
+  cmake_code_wrap = "${%s}",
+  cmake_lists_name = "CMakeLists.txt",
 }
 
 function M.merge(opts)
